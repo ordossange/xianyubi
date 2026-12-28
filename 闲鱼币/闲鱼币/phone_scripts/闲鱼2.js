@@ -1,0 +1,1168 @@
+// 闲鱼自动化签到和任务脚本 - 最终优化版
+// 适用于AutoJS6
+// 测试设备：一加Ace5
+
+// 导入必要的模块
+let { width, height } = device;
+
+// 全局变量
+let floatWindow = null;
+let logText = "";
+let isRunning = true;
+let maxLogLines = 15;
+let retryCount = 0;
+let maxRetries = 3;
+let failedTasks = []; // 记录失败的任务索引
+let currentTaskIndex = 0; // 当前执行的任务索引
+let isInXianyu = true; // 是否在闲鱼应用内
+let lastClickTime = 0; // 上次点击时间，防止点击过快
+
+// 主函数
+function main() {
+    // 初始化悬浮窗
+    initFloatWindow();
+    
+    // 步骤1: 检查无障碍模式
+    log("=== 闲鱼自动化脚本启动 ===");
+    log("=== 检查无障碍模式 ===");
+    
+    if (!auto.service) {
+        log("无障碍服务未开启，请手动开启");
+        dialogs.alert("请开启无障碍服务", "请在设置中开启AutoJS6的无障碍服务");
+        exit();
+    } else {
+        log("无障碍服务已开启");
+    }
+
+    try {
+        // 步骤2: 打开闲鱼
+        log("=== 打开闲鱼App ===");
+        let opened = openXianyu();
+        if (!opened) {
+            log("打开闲鱼失败，退出脚本");
+            showErrorAndExit("无法打开闲鱼App");
+            return;
+        }
+
+        // 步骤3: 等待加载并判断是否在首页
+        log("=== 检查是否在首页 ===");
+        
+        // 检查当前是否在闲鱼应用内
+        if (currentPackage() !== "com.taobao.idlefish") {
+            log("当前不在闲鱼App内，尝试重新启动");
+            launched = launchApp("闲鱼");
+            if (!launched) {
+                log("无法启动闲鱼App，退出");
+                showErrorAndExit("无法启动闲鱼App");
+                return;
+            }
+            sleep(5000);
+        }
+        
+        // 检查是否在首页
+        let inHome = isInHomePage();
+        if (!inHome) {
+            log("不在首页，尝试返回首页");
+            let homeReturned = returnToHomePage();
+            if (!homeReturned) {
+                log("无法返回首页，尝试重新启动闲鱼");
+                launchApp("闲鱼");
+                sleep(5000);
+                
+                // 再次检查是否在首页
+                if (!isInHomePage()) {
+                    log("重新启动后仍不在首页，退出");
+                    showErrorAndExit("无法进入闲鱼首页");
+                    return;
+                }
+            }
+        }
+        
+        log("已在闲鱼首页");
+
+        // 步骤4: 尝试进入签到界面
+        log("=== 尝试进入签到界面 ===");
+        let signInSuccess = false;
+        
+        // 首先检查是否有签到入口
+        if (hasSignInEntry()) {
+            log("找到签到入口，尝试点击");
+            signInSuccess = clickSignInButton();
+            if (signInSuccess) {
+                log("进入签到界面成功");
+            } else {
+                log("点击签到入口失败");
+            }
+        } else {
+            log("未找到签到入口");
+        }
+        
+        // 如果没有进入签到界面，尝试直接进入任务界面
+        if (!signInSuccess) {
+            log("签到失败或没有签到入口，尝试直接进入任务界面");
+        }
+
+        // 步骤5: 进入赚骰子任务界面
+        log("=== 进入任务界面 ===");
+        let taskPageSuccess = enterTaskPage();
+        if (!taskPageSuccess) {
+            log("进入任务界面失败，尝试重新从首页进入");
+            
+            // 先返回首页
+            if (!returnToHomePage()) {
+                log("无法返回首页，尝试重新启动闲鱼");
+                launchApp("闲鱼");
+                sleep(5000);
+                
+                if (!isInHomePage()) {
+                    log("重新启动后仍不在首页，退出");
+                    showErrorAndExit("无法进入任务界面");
+                    return;
+                }
+            }
+            
+            // 再次尝试进入任务界面
+            taskPageSuccess = enterTaskPage();
+            if (!taskPageSuccess) {
+                log("再次尝试进入任务界面失败，退出");
+                showErrorAndExit("无法进入任务界面");
+                return;
+            }
+        }
+
+        // 步骤6: 确保在任务界面，然后执行所有任务
+        log("=== 开始执行任务 ===");
+        
+        // 确保在任务界面
+        if (!ensureInTaskPage()) {
+            log("无法进入任务界面，退出");
+            showErrorAndExit("无法进入任务界面");
+            return;
+        }
+        
+        // 执行所有任务
+        let tasksCompleted = performAllTasks();
+        
+        if (tasksCompleted && isRunning) {
+            // 任务完成后重新进入任务界面领取奖励
+            log("=== 重新进入任务界面领取奖励 ===");
+            if (!ensureInTaskPage()) {
+                // 如果不在任务界面，尝试重新进入
+                reenterTaskPageForRewards();
+            }
+            
+            // 检查并领取所有奖励
+            log("=== 检查并领取所有奖励 ===");
+            claimAllRewards();
+            
+            // 完成任务通知
+            log("=== 任务完成 ===");
+            showCompletionNotification();
+        } else {
+            log("=== 任务未完成或被中断 ===");
+            showErrorAndExit("任务执行被中断或未完成");
+        }
+        
+        log("=== 脚本执行结束 ===");
+        
+    } catch (e) {
+        log("脚本执行出错: " + e);
+        updateStatus("执行出错");
+    }
+    
+    // 脚本结束后等待5秒关闭悬浮窗
+    sleep(5000);
+    closeFloatWindow();
+}
+
+// 返回首页
+function returnToHomePage() {
+    log("尝试返回首页...");
+    
+    // 尝试多次返回直到在首页
+    for (let i = 0; i < 10; i++) {
+        if (isInHomePage()) {
+            log("已返回首页");
+            return true;
+        }
+        
+        back();
+        sleep(2000);
+        
+        // 检查是否返回到首页
+        if (isInHomePage()) {
+            log("通过返回键返回到首页");
+            return true;
+        }
+        
+        // 尝试点击底部导航栏的"首页"
+        if (clickByText("首页") || clickByText("推荐") || clickByText("关注")) {
+            log("通过底部导航返回首页");
+            sleep(2000);
+            if (isInHomePage()) {
+                return true;
+            }
+        }
+    }
+    
+    log("多次尝试后仍无法返回首页");
+    return false;
+}
+
+// 检查是否有签到入口
+function hasSignInEntry() {
+    // 检查是否有签到动画控件
+    let signBtn = id("icon_entry_lottie").packageName("com.taobao.idlefish").findOne(2000);
+    if (signBtn) {
+        return true;
+    }
+    
+    // 检查是否有"签到"文本
+    if (textContains("签到").exists()) {
+        return true;
+    }
+    
+    // 检查是否有"赚骰子"等任务入口
+    let taskElements = ["赚骰子", "得股子赚闲鱼币", "骰子", "扔骰子", "做任务", "任务中心", "每日任务", "任务", "赚闲鱼币"];
+    for (let element of taskElements) {
+        if (textContains(element).exists()) {
+            return true;
+        }
+    }
+    
+    return false;
+}
+
+// 确保在任务界面
+function ensureInTaskPage() {
+    log("检查是否在任务界面...");
+    
+    // 检查当前是否在闲鱼
+    if (currentPackage() !== "com.taobao.idlefish") {
+        log("不在闲鱼应用内");
+        isInXianyu = false;
+        // 尝试返回闲鱼
+        if (!returnToXianyu()) {
+            log("返回闲鱼失败");
+            return false;
+        }
+        isInXianyu = true;
+    }
+    
+    // 检查是否在任务界面
+    if (isInTaskPage()) {
+        log("已在任务界面");
+        return true;
+    }
+    
+    // 不在任务界面，尝试重新进入
+    log("不在任务界面，尝试重新进入");
+    
+    // 先返回上一级
+    for (let i = 0; i < 3; i++) {
+        back();
+        sleep(1000);
+    }
+    
+    // 检查是否在首页
+    if (isInHomePage()) {
+        log("已回到首页，重新进入任务界面");
+        return enterTaskPage();
+    }
+    
+    // 如果不在首页，尝试返回首页
+    for (let i = 0; i < 5; i++) {
+        back();
+        sleep(1000);
+        if (isInHomePage()) {
+            break;
+        }
+    }
+    
+    // 重新进入任务界面
+    return enterTaskPage();
+}
+
+// 执行所有任务
+function performAllTasks() {
+    log("开始执行任务...");
+    
+    // 确保在任务界面
+    if (!ensureInTaskPage()) {
+        log("无法进入任务界面，无法执行任务");
+        return false;
+    }
+    
+    sleep(3000);
+    
+    // 获取任务按钮
+    let taskButtons = text("去完成").find();
+    log(`找到${taskButtons.length}个任务`);
+    
+    if (taskButtons.length === 0) {
+        log("没有找到任务");
+        return true;
+    }
+    
+    updateStatus("执行任务中");
+    
+    // 执行每个任务
+    for (let i = 0; i < taskButtons.length && isRunning; i++) {
+        currentTaskIndex = i;
+        
+        // 执行前再次确保在任务界面
+        if (!ensureInTaskPage()) {
+            log("执行任务前检查：不在任务界面");
+            // 尝试重新获取任务按钮
+            taskButtons = text("去完成").find();
+            if (taskButtons.length <= i) {
+                log("任务列表发生变化，重新开始");
+                break;
+            }
+        }
+        
+        // 获取任务描述
+        let taskButton = taskButtons[i];
+        let taskDesc = getTaskDescription(taskButton);
+        
+        log(`开始执行第${i + 1}个任务：${taskDesc}`);
+        
+        if (taskButton.clickable()) {
+            // 点击任务按钮
+            safeClick(taskButton);
+            sleep(3000);
+            
+            // 执行任务
+            let taskSuccess = false;
+            
+            // 判断任务类型
+            if (isBrowseTask(taskDesc)) {
+                taskSuccess = performBrowseTask(taskDesc);
+            } else {
+                taskSuccess = performJumpTask(taskDesc);
+            }
+            
+            if (taskSuccess) {
+                log(`第${i + 1}个任务执行成功`);
+                
+                // 返回任务界面
+                if (!returnToTaskPage()) {
+                    log("返回任务界面失败，尝试重新进入");
+                    if (!ensureInTaskPage()) {
+                        log("重新进入任务界面失败，退出任务执行");
+                        break;
+                    }
+                }
+                
+                // 刷新任务列表
+                sleep(2000);
+                taskButtons = text("去完成").find();
+                
+            } else {
+                log(`第${i + 1}个任务执行失败`);
+                failedTasks.push({index: i, desc: taskDesc});
+                
+                // 返回任务界面
+                returnToTaskPage();
+            }
+            
+            // 防止点击过快
+            sleep(2000);
+        }
+    }
+    
+    // 如果有失败任务，尝试重试一次
+    if (failedTasks.length > 0 && isRunning) {
+        log(`有${failedTasks.length}个任务失败，尝试重试`);
+        retryFailedTasks();
+    }
+    
+    if (isRunning) {
+        log("所有任务执行完成");
+        updateStatus("任务完成");
+        return true;
+    }
+    
+    return false;
+}
+
+// 安全点击函数，防止点击过快
+function safeClick(element) {
+    let currentTime = new Date().getTime();
+    if (currentTime - lastClickTime < 1000) {
+        sleep(1000);
+    }
+    element.click();
+    lastClickTime = new Date().getTime();
+}
+
+// 获取任务描述
+function getTaskDescription(taskButton) {
+    try {
+        let bounds = taskButton.bounds();
+        
+        // 在任务按钮上方寻找描述文本
+        let searchTop = bounds.top - 100;
+        if (searchTop < 0) searchTop = 0;
+        
+        let nearbyText = textMatches(/.*/).boundsInside(
+            bounds.left - 200, searchTop, 
+            bounds.right + 200, bounds.top
+        ).find();
+        
+        for (let textElement of nearbyText) {
+            let text = textElement.text();
+            if (text && text.length > 0 && text !== "去完成" && !text.includes("+") && !text.match(/^\d+$/)) {
+                return text;
+            }
+        }
+        
+        return "未知任务";
+    } catch (e) {
+        return "未知任务";
+    }
+}
+
+// 判断是否是浏览任务
+function isBrowseTask(taskDesc) {
+    // 浏览任务的关键词
+    let browseKeywords = [
+        "浏览", "观看", "逛一逛", "看看", "查看",
+        "继续浏览", "滑动浏览", "浏览指定", "去浏览"
+    ];
+    
+    // 跳转任务的关键词
+    let jumpKeywords = [
+        "打开", "前往", "跳转", "进入", "去",
+        "支付宝", "淘宝", "蚂蚁", "应用", "APP"
+    ];
+    
+    // 先检查是否是跳转任务
+    for (let keyword of jumpKeywords) {
+        if (taskDesc.includes(keyword)) {
+            return false;
+        }
+    }
+    
+    // 再检查是否是浏览任务
+    for (let keyword of browseKeywords) {
+        if (taskDesc.includes(keyword)) {
+            return true;
+        }
+    }
+    
+    // 默认当作浏览任务（比较安全）
+    return true;
+}
+
+// 执行浏览任务 - 优化滑动逻辑
+function performBrowseTask(taskDesc) {
+    log(`执行浏览任务: ${taskDesc}`);
+    
+    // 等待页面加载
+    sleep(3000);
+    
+    // 检查是否有"继续浏览"或倒计时
+    let hasTimer = textContains("继续浏览").exists() || 
+                   textContains("s获1个骰子").exists() || 
+                   textContains("倒计时").exists();
+    
+    if (hasTimer) {
+        log("检测到浏览倒计时任务");
+        
+        // 查找倒计时文本
+        let timerText = "";
+        if (textContains("继续浏览").exists()) {
+            let element = textContains("继续浏览").findOne(2000);
+            if (element) timerText = element.text();
+        } else if (textContains("s获1个骰子").exists()) {
+            let element = textContains("s获1个骰子").findOne(2000);
+            if (element) timerText = element.text();
+        } else if (textContains("倒计时").exists()) {
+            let element = textContains("倒计时").findOne(2000);
+            if (element) timerText = element.text();
+        }
+        
+        log(`任务描述: ${timerText}`);
+        
+        // 提取倒计时秒数
+        let seconds = 15; // 默认15秒
+        let match = timerText.match(/(\d+)s/);
+        if (match && match[1]) {
+            seconds = parseInt(match[1]);
+        }
+        
+        log(`需要浏览 ${seconds} 秒`);
+        
+        // 模拟人工滑动浏览 - 优化：主要向下滑动
+        let startTime = new Date().getTime();
+        let endTime = startTime + (seconds + 2) * 1000; // 额外加2秒
+        
+        // 记录滑动方向
+        let swipeCount = 0;
+        let lastDirection = 1; // 1表示向下，-1表示向上
+        
+        while (new Date().getTime() < endTime && isRunning) {
+            swipeCount++;
+            
+            // 主要向下滑动（90%概率），偶尔向上（10%概率）
+            let scrollDirection = 1; // 默认向下
+            
+            // 每5次滑动才有10%的概率向上滑动一次
+            if (swipeCount % 5 === 0 && Math.random() < 0.1) {
+                scrollDirection = -1; // 向上
+                log("偶尔向上滑动一次");
+            }
+            
+            // 如果连续两次向上，强制改为向下
+            if (scrollDirection === -1 && lastDirection === -1) {
+                scrollDirection = 1;
+            }
+            
+            lastDirection = scrollDirection;
+            
+            // 滑动距离：向下时较长，向上时较短
+            let scrollDistance = scrollDirection === 1 ? 
+                Math.floor(Math.random() * 400) + 300 : // 向下300-700像素
+                Math.floor(Math.random() * 200) + 100;  // 向上100-300像素
+            
+            // 滑动位置：中间区域
+            let scrollX = Math.floor(Math.random() * (width - 400)) + 200;
+            let startY = height * 0.4;
+            let endY = startY + scrollDirection * scrollDistance;
+            
+            // 确保不超出屏幕
+            if (endY < 100) endY = 100;
+            if (endY > height - 100) endY = height - 100;
+            
+            // 执行滑动
+            swipe(scrollX, startY, scrollX, endY, 500 + Math.random() * 300);
+            
+            log(`模拟滑动: ${scrollDirection === 1 ? '向下' : '向上'}, 距离: ${scrollDistance}px`);
+            
+            // 滑动后等待时间：向下时等待较短，向上时等待较长
+            let waitTime = scrollDirection === 1 ? 
+                Math.floor(Math.random() * 2000) + 1000 : // 向下等待1-3秒
+                Math.floor(Math.random() * 3000) + 2000;  // 向上等待2-5秒
+            
+            sleep(waitTime);
+            
+            // 检查任务是否完成
+            if (textContains("任务完成").exists() || 
+                textContains("已完成").exists() ||
+                textContains("完成观看").exists()) {
+                log("检测到任务完成提示");
+                break;
+            }
+            
+            // 检查是否需要点击"继续浏览"按钮
+            if (textContains("继续浏览").exists() && textContains("继续浏览").clickable()) {
+                textContains("继续浏览").findOne().click();
+                log("点击继续浏览按钮");
+                sleep(1000);
+            }
+        }
+        
+        // 等待2秒确保任务完成
+        log("浏览完成，等待2秒...");
+        sleep(2000);
+        
+    } else {
+        // 其他浏览任务，简单处理
+        log("简单浏览任务，等待10秒...");
+        sleep(10000);
+    }
+    
+    // 尝试返回
+    if (!returnToTaskPageFromBrowse()) {
+        log("从浏览任务返回失败");
+        return false;
+    }
+    
+    return true;
+}
+
+// 从浏览任务返回任务界面
+function returnToTaskPageFromBrowse() {
+    log("从浏览任务返回...");
+    
+    // 尝试返回按钮
+    if (textContains("返回").exists()) {
+        clickByText("返回");
+        sleep(2000);
+    } else if (textContains("关闭").exists()) {
+        clickByText("关闭");
+        sleep(2000);
+    } else if (textContains("完成").exists()) {
+        clickByText("完成");
+        sleep(2000);
+    }
+    
+    // 使用返回键
+    back();
+    sleep(2000);
+    
+    return isInTaskPage();
+}
+
+// 执行跳转任务 - 优化：处理打开其他应用的对话框
+function performJumpTask(taskDesc) {
+    log(`执行跳转任务: ${taskDesc}`);
+    
+    // 等待页面加载
+    sleep(3000);
+    
+    // 检查是否有"打开淘宝"等对话框
+    if (checkAndHandleDialog()) {
+        log("已处理跳转对话框");
+        return true;
+    }
+    
+    // 检查是否跳转到了其他应用
+    let currentPackageName = currentPackage();
+    if (currentPackageName !== "com.taobao.idlefish") {
+        log(`检测到跳转到其他应用: ${currentPackageName}`);
+        
+        // 尝试返回闲鱼
+        if (returnToXianyu()) {
+            log("已成功返回闲鱼");
+            return true;
+        } else {
+            log("返回闲鱼失败");
+            return false;
+        }
+    }
+    
+    // 如果没有跳转，检查是否有"打开"按钮可以点击
+    let openButtons = textContains("打开").find();
+    if (openButtons.length > 0) {
+        for (let button of openButtons) {
+            if (button.clickable()) {
+                log("点击打开按钮");
+                button.click();
+                sleep(3000);
+                
+                // 检查是否跳转成功
+                if (currentPackage() !== "com.taobao.idlefish") {
+                    log("跳转到其他应用成功");
+                    
+                    // 等待3秒
+                    sleep(3000);
+                    
+                    // 返回闲鱼
+                    return returnToXianyu();
+                }
+                break;
+            }
+        }
+    }
+    
+    // 简单任务，等待后返回
+    log("未检测到跳转，等待5秒后返回");
+    sleep(5000);
+    
+    // 尝试返回
+    back();
+    sleep(2000);
+    
+    return true;
+}
+
+// 检查并处理对话框
+function checkAndHandleDialog() {
+    // 检查是否有打开其他应用的对话框（如"闲鱼想要打开淘宝"）
+    if (textContains("想要打开").exists() && (textContains("取消").exists() || textContains("打开").exists())) {
+        log("检测到打开其他应用的对话框");
+        
+        // 优先点击取消，避免跳转
+        if (textContains("取消").exists()) {
+            clickByText("取消");
+            log("已点击取消");
+            sleep(2000);
+            return true;
+        }
+        
+        // 如果没有取消按钮，点击允许/打开
+        if (textContains("允许").exists()) {
+            clickByText("允许");
+            log("已点击允许");
+            sleep(2000);
+            return true;
+        }
+        
+        if (textContains("打开").exists()) {
+            clickByText("打开");
+            log("已点击打开");
+            sleep(2000);
+            return true;
+        }
+    }
+    
+    // 检查其他类型的对话框
+    if (textContains("去支付宝").exists() || textContains("去淘宝").exists()) {
+        log("检测到跳转提示");
+        
+        // 点击跳转按钮
+        if (clickByText("去支付宝") || clickByText("去淘宝")) {
+            log("已点击跳转按钮");
+            sleep(3000);
+            return true;
+        }
+    }
+    
+    return false;
+}
+
+// 返回到闲鱼
+function returnToXianyu() {
+    log("尝试返回闲鱼...");
+    
+    // 方法1: 尝试多次返回
+    for (let i = 0; i < 10; i++) {
+        if (currentPackage() === "com.taobao.idlefish") {
+            log("已返回闲鱼");
+            isInXianyu = true;
+            return true;
+        }
+        
+        back();
+        sleep(2000);
+    }
+    
+    // 方法2: 如果返回失败，重新启动闲鱼
+    log("多次返回失败，重新启动闲鱼");
+    launchApp("闲鱼");
+    sleep(5000);
+    
+    // 检查是否成功启动闲鱼
+    if (currentPackage() === "com.taobao.idlefish") {
+        log("已重新启动闲鱼");
+        isInXianyu = true;
+        return true;
+    }
+    
+    isInXianyu = false;
+    return false;
+}
+
+// 重试失败的任务
+function retryFailedTasks() {
+    log(`开始重试${failedTasks.length}个失败任务`);
+    
+    // 先确保在任务界面
+    if (!ensureInTaskPage()) {
+        log("无法进入任务界面，无法重试失败任务");
+        return;
+    }
+    
+    updateStatus("重试失败任务");
+    
+    // 获取当前任务按钮
+    let taskButtons = text("去完成").find();
+    
+    // 重试每个失败的任务
+    for (let i = 0; i < failedTasks.length && isRunning; i++) {
+        let failedTask = failedTasks[i];
+        log(`重试第${failedTask.index + 1}个任务：${failedTask.desc}`);
+        
+        // 查找对应的任务按钮
+        if (taskButtons.length > failedTask.index) {
+            let taskButton = taskButtons[failedTask.index];
+            
+            if (taskButton && taskButton.clickable()) {
+                taskButton.click();
+                sleep(3000);
+                
+                // 执行任务
+                let taskSuccess = false;
+                
+                if (isBrowseTask(failedTask.desc)) {
+                    taskSuccess = performBrowseTask(failedTask.desc);
+                } else {
+                    taskSuccess = performJumpTask(failedTask.desc);
+                }
+                
+                if (taskSuccess) {
+                    log(`重试第${failedTask.index + 1}个任务成功`);
+                    
+                    // 返回任务界面
+                    returnToTaskPage();
+                    
+                    // 从失败列表中移除
+                    failedTasks.splice(i, 1);
+                    i--; // 调整索引
+                    
+                    // 刷新任务列表
+                    sleep(2000);
+                    taskButtons = text("去完成").find();
+                }
+            }
+        }
+    }
+    
+    if (failedTasks.length > 0) {
+        log(`仍有${failedTasks.length}个任务失败，需要手动处理`);
+        failedTasks.forEach(task => {
+            log(`失败任务: ${task.desc}`);
+        });
+    }
+}
+
+// 初始化悬浮窗
+function initFloatWindow() {
+    try {
+        floatWindow = floaty.rawWindow(
+            <frame gravity="center" bg="#88000000">
+                <vertical padding="5" bg="#55000000">
+                    <horizontal bg="#333333" padding="5">
+                        <text id="title" text="闲鱼任务日志" textColor="#FFFFFF" textSize="14" marginLeft="5" layout_weight="1"/>
+                        <button id="closeBtn" text="×" textSize="18" textColor="#FF4444" w="35" h="35" marginRight="5"/>
+                    </horizontal>
+                    <scroll id="scrollView" bg="#22000000" h="*" w="*">
+                        <text id="logContent" text="初始化中..." textColor="#FFFFFF" textSize="12" padding="5" lineHeight="1.2"/>
+                    </scroll>
+                    <horizontal bg="#444444" padding="5" h="30">
+                        <text id="status" text="准备中..." textColor="#FFFF00" textSize="10" marginLeft="5" layout_weight="1"/>
+                        <text id="time" text="" textColor="#AAAAAA" textSize="10" marginRight="5"/>
+                    </horizontal>
+                </vertical>
+            </frame>
+        );
+        
+        let windowWidth = Math.min(450, width * 0.7);
+        let windowHeight = Math.min(400, height * 0.35);
+        floatWindow.setPosition(10, 120);
+        floatWindow.setSize(windowWidth, windowHeight);
+        
+        let downX, downY, windowX, windowY;
+        floatWindow.title.setOnTouchListener(function(view, event) {
+            switch(event.getAction()) {
+                case event.ACTION_DOWN:
+                    downX = event.getRawX();
+                    downY = event.getRawY();
+                    windowX = floatWindow.getX();
+                    windowY = floatWindow.getY();
+                    break;
+                case event.ACTION_MOVE:
+                    let dx = event.getRawX() - downX;
+                    let dy = event.getRawY() - downY;
+                    floatWindow.setPosition(windowX + dx, windowY + dy);
+                    break;
+            }
+            return true;
+        });
+        
+        floatWindow.closeBtn.on("click", () => {
+            ui.run(() => {
+                log("用户手动停止脚本");
+                isRunning = false;
+                floatWindow.close();
+                exit();
+            });
+        });
+        
+        updateTime();
+        setInterval(() => {
+            updateTime();
+        }, 1000); // 每秒更新一次
+        
+        log("悬浮窗初始化成功");
+        
+    } catch (e) {
+        console.error("创建悬浮窗失败:", e);
+        toast("悬浮窗创建失败，但脚本将继续运行");
+    }
+}
+
+// 日志函数，包含详细的时间戳（时分秒）
+function log(message) {
+    // 获取当前时间，包含秒数
+    let now = new Date();
+    let hours = now.getHours().toString().padStart(2, '0');
+    let minutes = now.getMinutes().toString().padStart(2, '0');
+    let seconds = now.getSeconds().toString().padStart(2, '0');
+    let timeStr = `${hours}:${minutes}:${seconds}`;
+    
+    let fullMessage = `[${timeStr}] ${message}`;
+    
+    console.log(fullMessage);
+    
+    if (floatWindow && floatWindow.logContent) {
+        ui.run(() => {
+            let currentText = floatWindow.logContent.getText();
+            if (currentText && currentText.trim().length > 0) {
+                floatWindow.logContent.setText(currentText + "\n" + fullMessage);
+            } else {
+                floatWindow.logContent.setText(fullMessage);
+            }
+            
+            setTimeout(() => {
+                ui.run(() => {
+                    if (floatWindow.scrollView) {
+                        let scrollView = floatWindow.scrollView;
+                        let contentHeight = floatWindow.logContent.getHeight();
+                        let scrollHeight = scrollView.getHeight();
+                        if (contentHeight > scrollHeight) {
+                            scrollView.scrollTo(0, contentHeight - scrollHeight);
+                        }
+                    }
+                });
+            }, 100);
+        });
+    }
+}
+
+// 更新悬浮窗时间显示
+function updateTime() {
+    if (floatWindow && floatWindow.time) {
+        ui.run(() => {
+            // 获取当前时间并格式化为"HH:mm:ss"格式
+            let now = new Date();
+            let hours = now.getHours().toString().padStart(2, '0');
+            let minutes = now.getMinutes().toString().padStart(2, '0');
+            let seconds = now.getSeconds().toString().padStart(2, '0');
+            let timeStr = hours + ':' + minutes + ':' + seconds;
+            floatWindow.time.setText(timeStr);
+        });
+    }
+}
+
+// 判断是否在首页
+function isInHomePage() {
+    let indicators = ["首页", "推荐", "关注", "新发", "省钱神券", "领红包", "神奇副业"];
+    for (let indicator of indicators) {
+        if (textContains(indicator).exists()) return true;
+    }
+    let signBtn = id("icon_entry_lottie").packageName("com.taobao.idlefish").findOne(1000);
+    return signBtn != null;
+}
+
+// 点击签到按钮
+function clickSignInButton() {
+    log("查找签到按钮...");
+    
+    let signBtn = id("icon_entry_lottie").packageName("com.taobao.idlefish").findOne(2000);
+    if (signBtn) {
+        log("通过ID找到签到按钮");
+        let bounds = signBtn.bounds();
+        safeClickPoint(bounds.centerX(), bounds.centerY());
+        sleep(3000);
+        return true;
+    }
+    
+    // 尝试点击固定的签到区域
+    let fixedBounds = [36, 132, 144, 240];
+    safeClickPoint(fixedBounds[0] + (fixedBounds[2] - fixedBounds[0]) / 2, 
+                   fixedBounds[1] + (fixedBounds[3] - fixedBounds[1]) / 2);
+    sleep(3000);
+    
+    if (isInSignPage()) {
+        log("通过bounds点击进入签到界面");
+        return true;
+    }
+    
+    if (clickByText("签到")) {
+        log("通过文本找到签到按钮");
+        sleep(3000);
+        return true;
+    }
+    
+    log("未找到签到按钮");
+    return false;
+}
+
+// 安全点击坐标
+function safeClickPoint(x, y) {
+    let currentTime = new Date().getTime();
+    if (currentTime - lastClickTime < 1000) {
+        sleep(1000);
+    }
+    click(x, y);
+    lastClickTime = new Date().getTime();
+    log(`点击坐标: (${x}, ${y})`);
+}
+
+// 判断是否在签到页面
+function isInSignPage() {
+    let signIndicators = ["今日签到", "签到", "闲鱼币", "得股子赚闲鱼币", "赚骰子", "签到收益"];
+    for (let indicator of signIndicators) {
+        if (textContains(indicator).exists()) return true;
+    }
+    return false;
+}
+
+// 进入任务页面
+function enterTaskPage() {
+    log("查找任务入口...");
+    sleep(3000);
+    
+    if (isInTaskPage()) {
+        log("已在任务界面");
+        return true;
+    }
+    
+    let taskElements = ["赚骰子", "得股子赚闲鱼币", "骰子", "扔骰子", "做任务", "任务中心", "每日任务", "任务", "赚闲鱼币"];
+    for (let element of taskElements) {
+        if (clickByTextContains(element)) {
+            log(`点击${element}按钮`);
+            sleep(3000);
+            
+            // 检查是否进入任务界面
+            if (isInTaskPage()) {
+                log("成功进入任务界面");
+                return true;
+            }
+        }
+    }
+    
+    log("未找到任务入口");
+    return false;
+}
+
+// 判断是否在任务页面
+function isInTaskPage() {
+    let taskIndicators = ["去完成", "倒计时", "获得1个骰子", "领取奖励", "任务", "赚骰子", "继续浏览", "去浏览"];
+    for (let indicator of taskIndicators) {
+        if (textContains(indicator).exists()) return true;
+    }
+    return false;
+}
+
+// 返回任务页面
+function returnToTaskPage() {
+    for (let i = 0; i < 5; i++) {
+        if (isInTaskPage()) {
+            log("已返回任务界面");
+            return true;
+        }
+        back();
+        sleep(2000);
+    }
+    log("返回任务界面失败");
+    return false;
+}
+
+// 重新进入任务页面领取奖励
+function reenterTaskPageForRewards() {
+    log("重新进入任务界面...");
+    for (let i = 0; i < 3; i++) {
+        back();
+        sleep(1000);
+    }
+    sleep(2000);
+    return enterTaskPage();
+}
+
+// 领取所有奖励
+function claimAllRewards() {
+    log("开始检查并领取所有奖励...");
+    let rewardButtons = text("领取奖励").find();
+    log(`找到${rewardButtons.length}个可领取奖励`);
+    
+    for (let i = 0; i < rewardButtons.length && isRunning; i++) {
+        let button = rewardButtons[i];
+        if (button.clickable()) {
+            button.click();
+            log(`正在领取第${i + 1}个奖励`);
+            sleep(2000);
+            
+            let waitTime = 0;
+            while (textContains("领取中").exists() && waitTime < 5000) {
+                sleep(500);
+                waitTime += 500;
+            }
+            
+            sleep(1000);
+            rewardButtons = text("领取奖励").find();
+        }
+    }
+    log("所有奖励领取完成");
+}
+
+// 打开闲鱼应用
+function openXianyu() {
+    log("启动闲鱼App...");
+    try {
+        let launched = launchApp("闲鱼");
+        if (!launched) {
+            log("启动闲鱼App失败");
+            return false;
+        }
+        
+        sleep(5000);
+        for (let i = 0; i < 10; i++) {
+            if (currentPackage() === "com.taobao.idlefish") {
+                log("闲鱼App已启动");
+                sleep(3000);
+                return true;
+            }
+            sleep(1000);
+        }
+        log("闲鱼启动超时");
+        return false;
+    } catch (e) {
+        log("打开闲鱼出错: " + e);
+        return false;
+    }
+}
+
+// 显示任务完成通知
+function showCompletionNotification() {
+    log("显示任务完成通知");
+    updateStatus("任务完成");
+    dialogs.alert("闲鱼任务完成", "所有签到和任务已完成！\n\n完成时间: " + new Date().toLocaleString());
+    sleep(5000);
+}
+
+// 通过文本点击
+function clickByText(textToClick) {
+    let element = text(textToClick).findOne(2000);
+    if (element && element.clickable()) {
+        safeClick(element);
+        log(`已点击: ${textToClick}`);
+        return true;
+    }
+    return false;
+}
+
+// 通过包含文本点击
+function clickByTextContains(textToClick) {
+    let element = textContains(textToClick).findOne(2000);
+    if (element && element.clickable()) {
+        safeClick(element);
+        log(`已点击包含: ${textToClick}`);
+        return true;
+    }
+    return false;
+}
+
+// 更新状态
+function updateStatus(status) {
+    if (floatWindow && floatWindow.status) {
+        ui.run(() => {
+            floatWindow.status.setText(status);
+        });
+    }
+}
+
+// 关闭悬浮窗
+function closeFloatWindow() {
+    if (floatWindow) {
+        ui.run(() => {
+            floatWindow.close();
+        });
+    }
+}
+
+// 显示错误
+// 显示错误并退出
+function showErrorAndExit(errorMessage) {
+    log(errorMessage);
+    updateStatus("执行失败");
+    dialogs.alert("脚本执行失败", errorMessage);
+    sleep(3000);
+    closeFloatWindow();
+}
+
+// 启动脚本
+main();
