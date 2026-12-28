@@ -1,0 +1,18 @@
+# 验收标准矩阵（potato-verify 原则）
+
+每次改动后用本矩阵逐项核验，每项必须有明确证据。
+
+| # | 验收项 | 判定标准 | 证据来源 |
+|---|---|---|---|
+| 1 | 入口可达 | 启动闲鱼→我的→闲鱼币→赚更多→出现「去完成」 | `tests/adb_verified_flow.sh` 输出含 `text="去完成"` |
+| 2 | 任务循环完成 | 任务列表内每个「去完成」被处理，无重复点击 | `tests/test_taskloop.js` 去重/熔断用例 |
+| 3 | 阻塞不累积 | 图像识别默认关闭，全屏扫描不高频触发 | `tests/test_recognition.js` + `test_logic.js` capture 用例 |
+| 4 | 配置迁移 | 配置可导出/导入，设备不匹配被拒绝 | `tests/test_configcenter.js` 导出导入用例 |
+| 5 | 二次补领 | 当天已执行后仍可手动重跑一次，且仅一次 | `tests/test_logic.js` 二次补领用例 |
+| 6 | 无回归 | 全量测试通过，语法检查通过 | `python tests/run_tests.py` 全绿 |
+| 7 | 运行时数据 | 累计统计与导出导入正确 | `tests/test_configcenter.js` 运行时用例 |
+
+## 使用规则
+- 任何真机 bug 先写入 `BLINDSPOTS.md`，并补一条对应测试用例，再改代码。
+- 同一错误出现第二次，固化为测试断言（potato-no-patch / 规则固化）。
+- 交付时执行 `python potato/verify.py`，逐项列出通过与未验证项。
