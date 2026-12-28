@@ -1,0 +1,61 @@
+{
+  "abis": [
+    "armeabi-v7a"
+  ],
+  "assets": [],
+  "build": {
+    "build_id": "57E39784-113",
+    "build_number": 113,
+    "build_time": 1672040981123,
+    "release": true
+  },
+  "encryptLevel": 3,
+  "features": {
+    "activityIntentTasks": false,
+    "builtInOCR": "with-slim-models",
+    "nodejs": "disabled"
+  },
+  "icon": "/data/user/0/org.autojs.autojspro/cache/image_picker294294555286204462.png",
+  "launchConfig": {
+    "displaySplash": false,
+    "hideLogs": false,
+    "splashIcon": "/data/user/0/org.autojs.autojspro/cache/image_picker3092048781778469627.png",
+    "splashText": "活动助手",
+    "stableMode": false
+  },
+  "main": "main.js",
+  "name": "活动助手",
+  "optimization": {
+    "obfuscateComponents": true,
+    "removeAccessibilityService": false,
+    "removeOpenCv": false,
+    "unusedResources": false
+  },
+  "packageName": "com.hdzs.app",
+  "permissionConfig": {
+    "requestListOnStartup": [
+      "android.permission.WRITE_EXTERNAL_STORAGE"
+    ]
+  },
+  "plugins": {},
+  "publish": {
+    "category": "",
+    "details": "",
+    "maxAutoJsVersion": 0,
+    "maxProVersion": 0,
+    "minAutoJsVersion": 0,
+    "minProVersion": 0,
+    "minSdkVersion": 0,
+    "permissions": [],
+    "summary": ""
+  },
+  "scripts": {},
+  "signingConfig": {
+    "alias": "",
+    "keystore": "",
+    "uuid": ""
+  },
+  "useFeatures": [],
+  "versionCode": 113,
+  "versionName": "1.1.3"
+}
